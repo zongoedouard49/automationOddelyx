@@ -31,6 +31,11 @@ def handle_cron(h):
     given = h.headers.get("Authorization", "").strip().removeprefix("Bearer").strip()
     if not hmac.compare_digest(given.encode(), secret.encode()):
         return h._send(401, b"unauthorized", "text/plain")
+    try:
+        if not users.signups_enabled():
+            return h._send(200, b"arrete", "text/plain")
+    except Exception as e:
+        return h._send(500, str(e).encode(), "text/plain; charset=utf-8")
     reason = signup_blocked_reason()
     if reason:
         return h._send(409, reason.encode(), "text/plain; charset=utf-8")

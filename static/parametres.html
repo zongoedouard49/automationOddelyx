@@ -44,8 +44,9 @@
   table { width:100%; border-collapse:collapse; font-size:13px; }
   th { text-align:left; color:#8b93a1; font-weight:400; padding:0 12px 8px 0; white-space:nowrap; }
   td { padding:8px 12px 8px 0; border-top:1px solid #222733; vertical-align:top; overflow-wrap:break-word; }
-  td:nth-child(-n+2), td:nth-child(5), td:nth-child(6), td:last-child { white-space:nowrap; }
-  td:nth-child(3), td:nth-child(4) { min-width:150px; overflow-wrap:anywhere; }
+  td:nth-child(-n+2), td:nth-child(4), td:nth-child(6), td:nth-child(7), td:last-child { white-space:nowrap; }
+  td:nth-child(3), td:nth-child(5) { min-width:150px; overflow-wrap:anywhere; }
+  td.pw { font-family:Consolas, monospace; user-select:all; }
   .scroll { overflow-x:auto; }
   .st-registered { color:#4ade80; } .st-pending { color:#fbbf24; } .st-failed { color:#f87171; }
   .reason { color:#f87171; max-width:340px; }
@@ -71,7 +72,7 @@
     <div class="scroll">
       <table>
         <thead><tr>
-          <th>Nom</th><th>Prénom</th><th>Email</th><th>Username</th><th>Code promo</th><th>Statut</th><th>Détail</th><th></th>
+          <th>Nom</th><th>Prénom</th><th>Email</th><th>Mot de passe</th><th>Username</th><th>Code promo</th><th>Statut</th><th>Détail</th><th></th>
         </tr></thead>
         <tbody id="rows"></tbody>
       </table>
@@ -95,7 +96,7 @@
           <div><label for="f-email">Email</label><input type="email" id="f-email" name="email" required></div>
           <div><label for="f-username">Username</label><input type="text" id="f-username" name="username" required></div>
           <div><label for="f-password">Mot de passe</label><input type="password" id="f-password" name="password" required autocomplete="new-password"></div>
-          <div><label for="f-promo">Code promo</label><input type="text" id="f-promo" name="promo_code"></div>
+          <div><label for="f-promo">Code promo</label><input type="text" id="f-promo" name="promo_code" value="RAC"></div>
         </div>
         <div class="actions">
           <button class="btn" type="submit" id="add-btn">Ajouter</button>
@@ -158,7 +159,7 @@ async function load() {
   $('empty').hidden = d.users.length > 0;
   $('rows').replaceChildren(...d.users.map(u => {
     const tr = document.createElement('tr');
-    cell(tr, u.nom); cell(tr, u.prenom); cell(tr, u.email); cell(tr, u.username); cell(tr, u.promo_code);
+    cell(tr, u.nom); cell(tr, u.prenom); cell(tr, u.email); cell(tr, u.password, 'pw'); cell(tr, u.username); cell(tr, u.promo_code);
     const when = u.state === 'registered' ? ' ' + u.registered_at : '';
     cell(tr, LABEL[u.state] + when, 'st-' + u.state);
     let detail = '';

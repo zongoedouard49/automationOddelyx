@@ -9,6 +9,7 @@ from d1 import d1_query
 
 TABLE = "users"
 MAX_ATTEMPTS = 3
+DEFAULT_PROMO = "RAC"
 PAGE_SIZE = 50
 MAX_IMPORT_ROWS = 2000
 CHUNK_ROWS = 16  # D1 accepte au maximum 100 paramètres liés par requête
@@ -59,6 +60,8 @@ EXTRA_COLUMNS = {
     "last_attempt_at": "TEXT",
 }
 
+SETTINGS_SQL = "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+
 _ready = False
 _lock = threading.Lock()
 
@@ -72,6 +75,7 @@ def ensure_schema():
         if _ready:
             return
         d1_query(CREATE_TABLE_SQL)
+        d1_query(SETTINGS_SQL)
         names = {c["name"] for c in d1_query(f"PRAGMA table_info({TABLE})")[0]["results"]}
         for column, ddl in EXTRA_COLUMNS.items():
             if column not in names:
@@ -83,10 +87,15 @@ def clean(value):
     return None if value is None or str(value).strip() == "" else str(value).strip()
 
 
+def with_default_promo(record):
+    record["promo_code"] = record.get("promo_code") or DEFAULT_PROMO
+    return record
+
+
 def record_from_json(data):
     if not isinstance(data, dict):
         raise ValueError("Données invalides")
-    return {f: clean(data.get(f)) for f in FIELDS}
+    return with_default_promo({f: clean(data.get(f)) for f in FIELDS})
 
 
 def parse_excel(data):
@@ -115,9 +124,9 @@ def parse_excel(data):
         for line, row in enumerate(rows, start=2):
             if row is None or all(clean(v) is None for v in row):
                 continue
-            records.append(
-                (line, {f: clean(row[i]) if i < len(row) else None for f, i in index.items()})
-            )
+            records.append((line, with_default_promo(
+                {f: clean(row[i]) if i < len(row) else None for f, i in index.items()}
+            )))
     finally:
         wb.close()
     if len(records) > MAX_IMPORT_ROWS:
@@ -222,7 +231,7 @@ def list_users(status="all", query="", page=1):
     page = max(1, int(page))
 
     rows = d1_query(
-        f"SELECT id, nom, prenom, email, username, promo_code, registered_at, "
+        f"SELECT id, nom, prenom, email, password, username, promo_code, registered_at, "
         f"attempts, last_error, last_attempt_at FROM {TABLE} {where} "
         f"ORDER BY id DESC LIMIT ? OFFSET ?",
         params + [PAGE_SIZE, (page - 1) * PAGE_SIZE],
@@ -258,3 +267,19 @@ def retry_user(user_id):
         f"UPDATE {TABLE} SET attempts = 0 WHERE id = ? AND registered_at IS NULL", [int(user_id)]
     )
     return {"updated": result[0].get("meta", {}).get("changes", 0)}
+
+
+def signups_enabled():
+    ensure_schema()
+    rows = d1_query("SELECT value FROM settings WHERE key = 'signups_enabled'")[0]["results"]
+    return bool(rows) and rows[0]["value"] == "1"
+
+
+def set_signups_enabled(enabled):
+    ensure_schema()
+    d1_query(
+        "INSERT INTO settings (key, value) VALUES ('signups_enabled', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        ["1" if enabled else "0"],
+    )
+    return {"enabled": bool(enabled)}

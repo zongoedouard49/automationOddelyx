@@ -4,7 +4,7 @@ Tableau de bord local des inscriptions (lecture depuis Cloudflare D1).
 Lance un petit serveur web sur http://localhost:8787 qui affiche :
   - le nombre d'inscrits vs en attente,
   - la courbe cumulée des inscriptions dans le temps,
-  - la répartition par domaine d'email et par code promo.
+  - la répartition par domaine d'email.
 
 Le token Cloudflare reste dans ce script (côté serveur). Le navigateur
 n'interroge que ce serveur local, jamais l'API Cloudflare directement.
@@ -72,7 +72,6 @@ def compute_stats(rows, now=None):
         return (email or "").split("@")[-1].lower() or "inconnu"
 
     by_domain = Counter(domain(r.get("email")) for r in registered)
-    by_promo = Counter((r.get("promo_code") or "(aucun)") for r in registered)
 
     # Activité des inscriptions
     dated = sorted(
@@ -103,7 +102,6 @@ def compute_stats(rows, now=None):
         "failed": failed,
         "series": series,
         "by_domain": dict(by_domain),
-        "by_promo": dict(by_promo),
         "state": state,
         "last_age": last_age,
         "last_hour": sum(1 for a in ages if a <= 3600),
@@ -118,10 +116,15 @@ def compute_stats(rows, now=None):
 
 def fetch_stats():
     users.ensure_schema()
+    enabled = users.signups_enabled()
     rows = d1_query(
         f"SELECT email, promo_code, registered_at, attempts FROM {TABLE}"
     )[0]["results"]
-    return compute_stats(rows)
+    stats = compute_stats(rows)
+    stats["enabled"] = enabled
+    if not enabled:
+        stats["state"] = "stopped"
+    return stats
 
 
 HTML = """<!doctype html>
@@ -146,9 +149,13 @@ HTML = """<!doctype html>
   .kpi .v { font-size:30px; font-weight:700; }
   .kpi .l { color:#8b93a1; font-size:12px; text-transform:uppercase;
             letter-spacing:.04em; margin-top:4px; }
-  .link { margin-left:auto; color:#e6e8ec; font-size:13px; text-decoration:none;
-          border:1px solid #2b3240; border-radius:8px; padding:7px 14px; }
+  .link { color:#e6e8ec; font:inherit; font-size:13px; text-decoration:none; background:transparent;
+          border:1px solid #2b3240; border-radius:8px; padding:7px 14px; cursor:pointer; }
   .link:hover { background:#1c212b; }
+  .toggle { margin-left:auto; }
+  .toggle.start { background:#4ade80; border-color:#4ade80; color:#0b0d12; font-weight:700; }
+  .toggle.start:hover { background:#6ee7a0; }
+  .toggle:disabled { opacity:.5; cursor:default; }
   .v.ok { color:#4ade80; } .v.wait { color:#fbbf24; } .v.off { color:#f87171; }
   .kpi .v.sm { font-size:20px; line-height:36px; }
   table { width:100%; border-collapse:collapse; font-size:13px; }
@@ -160,8 +167,6 @@ HTML = """<!doctype html>
   .card { background:#161a22; border:1px solid #222733; border-radius:12px; padding:18px; }
   .card h2 { font-size:13px; color:#8b93a1; margin:0 0 12px;
              text-transform:uppercase; letter-spacing:.04em; }
-  .row { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
-  @media (max-width:800px){ .row { grid-template-columns:1fr; } }
   canvas { max-height:320px; }
 </style>
 </head>
@@ -169,7 +174,8 @@ HTML = """<!doctype html>
 <header>
   <h1>Inscriptions : évolution</h1>
   <span id="updated"></span>
-  <a href="/parametres" class="link">Paramètres</a>
+  <button id="toggle" class="link toggle" disabled>Inscriptions</button>
+  <a href="/parametres" class="link nav">Paramètres</a>
 </header>
 <div class="kpis">
   <div class="kpi"><div class="v" id="k-total">–</div><div class="l">Total en base</div></div>
@@ -192,10 +198,7 @@ HTML = """<!doctype html>
     <tbody id="recent"></tbody></table></div>
 </div>
 <div class="grid">
-  <div class="row" style="grid-column:1 / -1;">
-    <div class="card"><h2>Par domaine d'email</h2><canvas id="c-domain"></canvas></div>
-    <div class="card"><h2>Par code promo</h2><canvas id="c-promo"></canvas></div>
-  </div>
+  <div class="card" style="grid-column:1 / -1;"><h2>Par domaine d'email</h2><canvas id="c-domain"></canvas></div>
 </div>
 
 <script>
@@ -207,6 +210,24 @@ Chart.defaults.font.family = 'Arial, Helvetica, sans-serif';
 
 let charts = {};
 function line(id, cfg){ if(charts[id]) charts[id].destroy(); charts[id]=new Chart(document.getElementById(id), cfg); }
+
+let enabled = false;
+
+document.getElementById('toggle').onclick = async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/signups', { method:'POST',
+      headers:{ 'Content-Type':'application/json', 'X-Requested-With':'fetch' },
+      body: JSON.stringify({ enabled: !enabled }) });
+    if (!res.ok) throw new Error((await res.json()).error || ('Erreur ' + res.status));
+  } catch (err) {
+    document.getElementById('updated').textContent = 'Erreur : ' + err.message;
+    btn.disabled = false;
+    return;
+  }
+  tick();
+};
 
 function ago(sec){
   if (sec < 60) return 'il y a ' + Math.round(sec) + ' s';
@@ -228,7 +249,12 @@ async function tick(){
   kf.textContent = d.failed; kf.className = 'v ' + (d.failed ? 'off' : 'ok');
   document.getElementById('k-pct').textContent =
       d.total ? Math.round(100*d.done/d.total) + '%' : '0%';
-  const st = { active:['Actives','ok'], idle:["À l'arrêt",'off'],
+  enabled = d.enabled;
+  const tg = document.getElementById('toggle');
+  tg.textContent = enabled ? 'Arrêter les inscriptions' : 'Démarrer les inscriptions';
+  tg.classList.toggle('start', !enabled);
+  tg.disabled = false;
+  const st = { active:['Actives','ok'], idle:["À l'arrêt",'off'], stopped:['Arrêtées','wait'],
                none:['Aucune','wait'], done:['Terminées','ok'] }[d.state];
   const ks = document.getElementById('k-state');
   ks.textContent = st[0]; ks.className = 'v sm ' + st[1];
@@ -273,14 +299,6 @@ async function tick(){
     data:{ labels:dk, datasets:[{ data:dv, backgroundColor:P.blue, borderWidth:0 }] },
     options:{ responsive:true, plugins:{legend:{display:false}},
       scales:{ x:{grid:{display:false}}, y:{beginAtZero:true, grid:{color:P.grid}} } }
-  });
-
-  const pk = Object.keys(d.by_promo), pv = Object.values(d.by_promo);
-  line('c-promo', {
-    type:'bar',
-    data:{ labels:pk, datasets:[{ data:pv, backgroundColor:P.violet, borderWidth:0 }] },
-    options:{ indexAxis:'y', responsive:true, plugins:{legend:{display:false}},
-      scales:{ x:{beginAtZero:true, grid:{color:P.grid}}, y:{grid:{display:false}} } }
   });
 }
 tick();
@@ -380,6 +398,8 @@ class Handler(BaseHTTPRequestHandler):
                 payload = users.add_users(users.parse_excel(body))
             elif path == "/api/users/retry":
                 payload = users.retry_user(json.loads(body)["id"])
+            elif path == "/api/signups":
+                payload = users.set_signups_enabled(bool(json.loads(body)["enabled"]))
             else:
                 return self._json(404, {"error": "introuvable"})
         except (ValueError, KeyError, TypeError) as e:

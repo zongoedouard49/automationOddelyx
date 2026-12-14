@@ -135,6 +135,7 @@ def test_sinup_records_failure_reason():
     assert sinup.failure_reason(resp) == "HTTP 429 Bad gateway"
 
     with mock.patch.object(sinup, "SIGNUP_URL", "https://test.example/api/auth/signup"), \
+         mock.patch.object(users, "signups_enabled", return_value=True), \
          mock.patch.object(sinup, "next_pending_user", return_value={"id": 5, "email": "a@x.com"}), \
          mock.patch.object(sinup, "signup", return_value=mock.Mock(ok=False, status_code=500, **{"json.side_effect": ValueError, "text": "boom"})), \
          mock.patch.object(sinup, "mark_failed") as failed, \
@@ -184,4 +185,66 @@ def test_write_routes_require_auth():
         assert call(base + "/api/users", b"{}", {"X-Requested-With": "fetch"})[0] == 401
         assert call(base + "/api/users")[0] == 401
         assert call(base + "/parametres")[0] == 401
+    srv.shutdown()
+
+
+def test_default_promo_is_rac():
+    rows = users.parse_excel(xlsx([HEADER, ["A", "B", "p", "a@x.com", None, "a"], ["C", "D", "p", "c@x.com", "XYZ", "c"]]))
+    assert [r["promo_code"] for _, r in rows] == ["RAC", "XYZ"]
+    no_promo_column = users.parse_excel(xlsx([["NOM", "Prenom", "Mot de passe", "Email", "Username"], ["A", "B", "p", "a@x.com", "a"]]))
+    assert no_promo_column[0][1]["promo_code"] == "RAC"
+    assert users.record_from_json({"nom": "A", "prenom": "B", "password": "p", "email": "a@x.com", "username": "a"})["promo_code"] == "RAC"
+
+
+def test_list_users_exposes_password_column():
+    seen = []
+
+    def fake(sql, params=None):
+        seen.append(sql)
+        if "LIMIT ?" in sql:
+            return [{"results": []}]
+        if "COUNT(*) AS n" in sql:
+            return [{"results": [{"n": 0}]}]
+        return [{"results": [{"total": 0, "registered": 0, "pending": 0, "failed": 0}]}]
+
+    with mock.patch.object(users, "d1_query", fake):
+        users.list_users()
+    assert "password" in seen[0]
+
+
+def test_signups_switch_default_off_and_persist():
+    store = {}
+
+    def fake(sql, params=None):
+        if sql.startswith("SELECT value"):
+            return [{"results": [{"value": store["v"]}] if "v" in store else []}]
+        store["v"] = params[0]
+        return [{"results": []}]
+
+    with mock.patch.object(users, "d1_query", fake):
+        assert users.signups_enabled() is False
+        assert users.set_signups_enabled(True) == {"enabled": True}
+        assert users.signups_enabled() is True
+        users.set_signups_enabled(False)
+        assert users.signups_enabled() is False
+
+
+def test_sinup_does_nothing_when_stopped():
+    with mock.patch.object(sinup, "SIGNUP_URL", "https://test.example/api/auth/signup"), \
+         mock.patch.object(users, "signups_enabled", return_value=False), \
+         mock.patch.object(sinup, "next_pending_user") as nxt:
+        assert sinup.register_next() is True
+    nxt.assert_not_called()
+
+
+def test_signups_route_requires_auth_and_header():
+    srv, base = serve()
+    xhr = {"X-Requested-With": "fetch"}
+    with mock.patch.object(users, "set_signups_enabled", return_value={"enabled": True}) as setter:
+        assert call(base + "/api/signups", b'{"enabled": true}')[0] == 403
+        assert call(base + "/api/signups", b'{"enabled": true}', xhr)[0] == 200
+        setter.assert_called_once_with(True)
+        assert call(base + "/api/signups", b"{}", xhr)[0] == 400
+        with mock.patch.object(main, "PASSWORD", "pw"):
+            assert call(base + "/api/signups", b'{"enabled": true}', xhr)[0] == 401
     srv.shutdown()

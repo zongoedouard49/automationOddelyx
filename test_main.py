@@ -12,7 +12,8 @@ import pytest
 def no_password():
     with mock.patch.object(main, "PASSWORD", None), \
          mock.patch.dict("os.environ", {"VERCEL": ""}), \
-         mock.patch.object(main.users, "ensure_schema"):
+         mock.patch.object(main.users, "ensure_schema"), \
+         mock.patch.object(main.users, "signups_enabled", return_value=True):
         yield
 
 
@@ -28,7 +29,6 @@ def test_stats():
     assert (s["total"], s["done"], s["pending"]) == (3, 2, 1)
     assert [p["t"] for p in s["series"]] == ["2026-01-01", "2026-01-02"]
     assert s["by_domain"] == {"gmail.com": 2}
-    assert s["by_promo"] == {"X": 1, "(aucun)": 1}
 
 
 def test_empty():
@@ -89,11 +89,15 @@ def test_cron_route():
     with mock.patch.dict("os.environ", {"CRON_SECRET": "s"}):
         assert call() == 401
         assert call({"Authorization": "Bearer bad"}) == 401
-        with mock.patch.object(lancer, "signup_blocked_reason", return_value="x"):
+        with mock.patch.object(lancer.users, "signups_enabled", return_value=False):
+            assert call({"Authorization": "Bearer s"}) == 200  # inscriptions arrêtées
+        with mock.patch.object(lancer.users, "signups_enabled", return_value=True), \
+             mock.patch.object(lancer, "signup_blocked_reason", return_value="x"):
             assert call({"Authorization": "Bearer s"}) == 409
             assert call({"Authorization": "s"}) == 409
             assert call({"Authorization": "Bearer  s  "}) == 409
-        with mock.patch.object(lancer, "signup_blocked_reason", return_value=None), \
+        with mock.patch.object(lancer.users, "signups_enabled", return_value=True), \
+             mock.patch.object(lancer, "signup_blocked_reason", return_value=None), \
              mock.patch.object(lancer.sinup, "ensure_tracking_column"), \
              mock.patch.object(lancer.sinup, "register_next", return_value=True):
             assert call({"Authorization": "Bearer s"}) == 200

@@ -99,6 +99,10 @@ def register_next():
     if not SIGNUP_URL:
         raise RuntimeError("Définis SIGNUP_URL (ton endpoint de staging).")
 
+    if not users.signups_enabled():
+        print("Inscriptions arrêtées : démarre-les depuis le tableau de bord.")
+        return True
+
     user = next_pending_user()
     if user is None:
         print("Plus aucun utilisateur en attente dans D1.")
