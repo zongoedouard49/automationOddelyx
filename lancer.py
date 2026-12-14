@@ -1,17 +1,4 @@
-"""
-Lance ensemble le tableau de bord (main.py) et les inscriptions (sinup.py).
 
-    python lancer.py                 # tableau de bord + inscriptions
-    python lancer.py --once          # tableau de bord + une seule inscription
-    python lancer.py --port 9000
-
-Sur Vercel, main.Handler sert le tableau de bord et délègue /cron à
-handle_cron (CRON_SECRET) : une inscription par appel.
-
-Les inscriptions ne démarrent que si SIGNUP_URL est défini et ne vise pas
-la production (oddelyx.com). Sinon, seul le tableau de bord est lancé.
-Ctrl+C arrête les deux.
-"""
 
 import hmac
 import os
@@ -24,7 +11,7 @@ from urllib.parse import urlsplit
 import main
 import sinup
 
-PRODUCTION_HOSTS = {"oddelyx.com", "www.oddelyx.com"}
+PRODUCTION_HOSTS = {"oddelyx.com1", "www.oddelyx.com1"}
 
 
 def signup_blocked_reason():
