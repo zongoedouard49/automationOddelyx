@@ -1,1 +1,5 @@
 .env
+.vercel
+
+__pycache__
+*.out

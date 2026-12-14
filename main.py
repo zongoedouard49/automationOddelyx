@@ -240,7 +240,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/health":
+        if os.environ.get("VERCEL") and not PASSWORD:
+            self._send(503, b"DASHBOARD_PASSWORD manquant", "text/plain")
+        elif self.path == "/health":
             self._send(200, b"ok", "text/plain")
         elif not self._authorized():
             self.send_response(401)
