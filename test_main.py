@@ -6,6 +6,13 @@ from http.server import ThreadingHTTPServer
 from unittest import mock
 
 import main
+import pytest
+
+@pytest.fixture(autouse=True)
+def no_password():
+    with mock.patch.object(main, "PASSWORD", None), mock.patch.dict("os.environ", {"VERCEL": ""}):
+        yield
+
 
 ROWS = [
     {"email": "a@gmail.com", "promo_code": "X", "registered_at": "2026-01-02"},
@@ -60,4 +67,30 @@ def test_chart_js_served_locally():
     srv, base = _serve()
     assert b"Chart.js" in urllib.request.urlopen(base + "/chart.js").read(300)
     assert b'src="/chart.js"' in urllib.request.urlopen(base + "/").read()
+    srv.shutdown()
+
+
+def test_cron_route():
+    import lancer
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), main.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}/cron"
+
+    def call(headers=None):
+        try:
+            return urllib.request.urlopen(urllib.request.Request(url, headers=headers or {})).status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    with mock.patch.dict("os.environ", {"CRON_SECRET": ""}):
+        assert call() == 503
+    with mock.patch.dict("os.environ", {"CRON_SECRET": "s"}):
+        assert call() == 401
+        assert call({"Authorization": "Bearer bad"}) == 401
+        with mock.patch.object(lancer, "signup_blocked_reason", return_value="x"):
+            assert call({"Authorization": "Bearer s"}) == 409
+        with mock.patch.object(lancer, "signup_blocked_reason", return_value=None), \
+             mock.patch.object(lancer.sinup, "ensure_tracking_column"), \
+             mock.patch.object(lancer.sinup, "register_next", return_value=True):
+            assert call({"Authorization": "Bearer s"}) == 200
     srv.shutdown()

@@ -240,7 +240,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if os.environ.get("VERCEL") and not PASSWORD:
+        if self.path.split("?")[0] == "/cron":
+            from lancer import handle_cron
+            handle_cron(self)
+        elif os.environ.get("VERCEL") and not PASSWORD:
             self._send(503, b"DASHBOARD_PASSWORD manquant", "text/plain")
         elif self.path == "/health":
             self._send(200, b"ok", "text/plain")
