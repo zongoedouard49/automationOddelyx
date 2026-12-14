@@ -94,3 +94,22 @@ def test_cron_route():
              mock.patch.object(lancer.sinup, "register_next", return_value=True):
             assert call({"Authorization": "Bearer s"}) == 200
     srv.shutdown()
+
+
+def test_signup_activity():
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 14, 12, 0, 0, tzinfo=timezone.utc)
+    rows = [
+        {"email": "alice@gmail.com", "promo_code": "X", "registered_at": "2026-12-14 11:55:00"},
+        {"email": "bob@gmail.com", "promo_code": None, "registered_at": "2026-12-14 09:00:00"},
+        {"email": "carl@gmail.com", "promo_code": None, "registered_at": None},
+    ]
+    s = main.compute_stats(rows, now)
+    assert s["state"] == "active" and s["last_age"] == 300
+    assert (s["last_hour"], s["last_day"]) == (1, 2)
+    assert s["recent"][0]["email"] == "al***@gmail.com"
+    s = main.compute_stats(rows, datetime(2026, 12, 14, 13, 0, 0, tzinfo=timezone.utc))
+    assert s["state"] == "idle"
+    assert main.compute_stats([], now)["state"] == "none"
+    done_rows = [r for r in rows if r["registered_at"]]
+    assert main.compute_stats(done_rows, now)["state"] == "done"

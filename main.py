@@ -29,6 +29,7 @@ import os
 import sys
 from pathlib import Path
 from collections import Counter
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dotenv import load_dotenv
 import requests
@@ -38,6 +39,7 @@ ACCOUNT_ID = os.environ.get("CF_ACCOUNT_ID")
 DATABASE_ID = os.environ.get("CF_DATABASE_ID")
 API_TOKEN = os.environ.get("CF_API_TOKEN")
 TABLE = "users"
+ACTIVE_WINDOW_SECONDS = 900
 CHART_JS = Path(__file__).with_name("static") / "chart.umd.min.js"
 
 
@@ -60,8 +62,21 @@ def d1_query(sql, params=None):
     return data["result"]
 
 
-def compute_stats(rows):
+def parse_stamp(value):
+    try:
+        return datetime.strptime(value, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def mask_email(email):
+    name, _, domain = (email or "").partition("@")
+    return f"{name[:2]}***@{domain}" if domain else "inconnu"
+
+
+def compute_stats(rows, now=None):
     """Fonction pure : transforme les lignes D1 en données prêtes à tracer."""
+    now = now or datetime.now(timezone.utc)
     total = len(rows)
     registered = [r for r in rows if r.get("registered_at")]
     done = len(registered)
@@ -77,6 +92,24 @@ def compute_stats(rows):
     by_domain = Counter(domain(r.get("email")) for r in registered)
     by_promo = Counter((r.get("promo_code") or "(aucun)") for r in registered)
 
+    # Activité des inscriptions
+    dated = sorted(
+        ((parse_stamp(r["registered_at"]), r) for r in registered),
+        key=lambda x: x[0] or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+    dated = [(t, r) for t, r in dated if t]
+    ages = [(now - t).total_seconds() for t, _ in dated]
+    last_age = ages[0] if ages else None
+    if total - done == 0 and done:
+        state = "done"
+    elif last_age is None:
+        state = "none"
+    elif last_age <= ACTIVE_WINDOW_SECONDS:
+        state = "active"
+    else:
+        state = "idle"
+
     return {
         "total": total,
         "done": done,
@@ -84,6 +117,15 @@ def compute_stats(rows):
         "series": series,
         "by_domain": dict(by_domain),
         "by_promo": dict(by_promo),
+        "state": state,
+        "last_age": last_age,
+        "last_hour": sum(1 for a in ages if a <= 3600),
+        "last_day": sum(1 for a in ages if a <= 86400),
+        "recent": [
+            {"t": r["registered_at"], "email": mask_email(r.get("email")),
+             "promo": r.get("promo_code") or ""}
+            for _, r in dated[:8]
+        ],
     }
 
 
@@ -116,7 +158,12 @@ HTML = """<!doctype html>
   .kpi .v { font-size:30px; font-weight:700; }
   .kpi .l { color:#8b93a1; font-size:12px; text-transform:uppercase;
             letter-spacing:.04em; margin-top:4px; }
-  .v.ok { color:#4ade80; } .v.wait { color:#fbbf24; }
+  .v.ok { color:#4ade80; } .v.wait { color:#fbbf24; } .v.off { color:#f87171; }
+  .kpi .v.sm { font-size:20px; line-height:36px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th { text-align:left; color:#8b93a1; font-weight:400; padding:0 0 8px; }
+  td { padding:7px 0; border-top:1px solid #222733; }
+  td:last-child, th:last-child { text-align:right; }
   .grid { display:grid; grid-template-columns:2fr 1fr; gap:16px; padding:0 28px 28px; }
   @media (max-width:800px){ .grid { grid-template-columns:1fr; } }
   .card { background:#161a22; border:1px solid #222733; border-radius:12px; padding:18px; }
@@ -137,10 +184,19 @@ HTML = """<!doctype html>
   <div class="kpi"><div class="v ok" id="k-done">–</div><div class="l">Inscrits</div></div>
   <div class="kpi"><div class="v wait" id="k-pending">–</div><div class="l">En attente</div></div>
   <div class="kpi"><div class="v" id="k-pct">–</div><div class="l">Progression</div></div>
+  <div class="kpi"><div class="v" id="k-state">–</div><div class="l">Inscriptions</div></div>
+  <div class="kpi"><div class="v" id="k-last">–</div><div class="l">Dernière inscription</div></div>
+  <div class="kpi"><div class="v" id="k-hour">–</div><div class="l">Dernière heure</div></div>
+  <div class="kpi"><div class="v" id="k-day">–</div><div class="l">24 heures</div></div>
 </div>
 <div class="grid">
   <div class="card"><h2>Inscriptions cumulées dans le temps</h2><canvas id="c-time"></canvas></div>
   <div class="card"><h2>Avancement</h2><canvas id="c-progress"></canvas></div>
+</div>
+<div class="grid">
+  <div class="card" style="grid-column:1 / -1;"><h2>Dernières inscriptions</h2>
+    <table><thead><tr><th>Date (UTC)</th><th>Email</th><th>Code promo</th></tr></thead>
+    <tbody id="recent"></tbody></table></div>
 </div>
 <div class="grid">
   <div class="row" style="grid-column:1 / -1;">
@@ -159,6 +215,13 @@ Chart.defaults.font.family = 'Arial, Helvetica, sans-serif';
 let charts = {};
 function line(id, cfg){ if(charts[id]) charts[id].destroy(); charts[id]=new Chart(document.getElementById(id), cfg); }
 
+function ago(sec){
+  if (sec < 60) return 'il y a ' + Math.round(sec) + ' s';
+  if (sec < 3600) return 'il y a ' + Math.round(sec/60) + ' min';
+  if (sec < 86400) return 'il y a ' + Math.round(sec/3600) + ' h';
+  return 'il y a ' + Math.round(sec/86400) + ' j';
+}
+
 async function tick(){
   let d;
   try { d = await (await fetch('/data')).json(); }
@@ -170,6 +233,23 @@ async function tick(){
   document.getElementById('k-pending').textContent = d.pending;
   document.getElementById('k-pct').textContent =
       d.total ? Math.round(100*d.done/d.total) + '%' : '0%';
+  const st = { active:['Actives','ok'], idle:["À l'arrêt",'off'],
+               none:['Aucune','wait'], done:['Terminées','ok'] }[d.state];
+  const ks = document.getElementById('k-state');
+  ks.textContent = st[0]; ks.className = 'v sm ' + st[1];
+  const kl = document.getElementById('k-last');
+  kl.textContent = d.last_age === null ? 'aucune' : ago(d.last_age);
+  kl.classList.add('sm');
+  document.getElementById('k-hour').textContent = d.last_hour;
+  document.getElementById('k-day').textContent = d.last_day;
+  const body = document.getElementById('recent');
+  body.replaceChildren(...d.recent.map(r => {
+    const tr = document.createElement('tr');
+    for (const v of [r.t, r.email, r.promo || '(aucun)']) {
+      const td = document.createElement('td'); td.textContent = v; tr.append(td);
+    }
+    return tr;
+  }));
   document.getElementById('updated').textContent =
       'mis à jour ' + new Date().toLocaleTimeString('fr-FR');
 
