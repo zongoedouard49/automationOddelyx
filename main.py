@@ -398,6 +398,8 @@ class Handler(BaseHTTPRequestHandler):
                 payload = users.add_users(users.parse_excel(body))
             elif path == "/api/users/retry":
                 payload = users.retry_user(json.loads(body)["id"])
+            elif path == "/api/users/delete":
+                payload = users.delete_user(json.loads(body)["id"])
             elif path == "/api/signups":
                 payload = users.set_signups_enabled(bool(json.loads(body)["enabled"]))
             else:

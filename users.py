@@ -269,6 +269,12 @@ def retry_user(user_id):
     return {"updated": result[0].get("meta", {}).get("changes", 0)}
 
 
+def delete_user(user_id):
+    ensure_schema()
+    result = d1_query(f"DELETE FROM {TABLE} WHERE id = ?", [int(user_id)])
+    return {"deleted": result[0].get("meta", {}).get("changes", 0)}
+
+
 def signups_enabled():
     ensure_schema()
     rows = d1_query("SELECT value FROM settings WHERE key = 'signups_enabled'")[0]["results"]

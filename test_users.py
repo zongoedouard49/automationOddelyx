@@ -248,3 +248,30 @@ def test_signups_route_requires_auth_and_header():
         with mock.patch.object(main, "PASSWORD", "pw"):
             assert call(base + "/api/signups", b'{"enabled": true}', xhr)[0] == 401
     srv.shutdown()
+
+
+def test_delete_user():
+    seen = []
+
+    def fake(sql, params=None):
+        seen.append((sql, params))
+        return [{"meta": {"changes": 1}, "results": []}]
+
+    with mock.patch.object(users, "d1_query", fake):
+        assert users.delete_user("7") == {"deleted": 1}
+    assert seen[-1] == ("DELETE FROM users WHERE id = ?", [7])
+    with mock.patch.object(users, "d1_query", fake), pytest.raises(ValueError):
+        users.delete_user("abc")
+
+
+def test_delete_route():
+    srv, base = serve()
+    xhr = {"X-Requested-With": "fetch"}
+    with mock.patch.object(users, "delete_user", return_value={"deleted": 1}) as delete:
+        assert call(base + "/api/users/delete", b'{"id": 3}')[0] == 403
+        assert call(base + "/api/users/delete", b'{"id": 3}', xhr)[0] == 200
+        delete.assert_called_once_with(3)
+        assert call(base + "/api/users/delete", b"{}", xhr)[0] == 400
+        with mock.patch.object(main, "PASSWORD", "pw"):
+            assert call(base + "/api/users/delete", b'{"id": 3}', xhr)[0] == 401
+    srv.shutdown()

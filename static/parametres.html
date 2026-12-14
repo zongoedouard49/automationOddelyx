@@ -38,18 +38,20 @@
   .btn:disabled { background:#2b3240; color:#6b7380; cursor:default; }
   .btn.ghost { background:transparent; color:#e6e8ec; border:1px solid #2b3240; font-weight:400; padding:5px 10px; }
   .btn.ghost:hover { background:#1c212b; }
+  .btn.ghost.danger { border-color:#f87171; color:#f87171; }
+  td .btn.ghost + .btn.ghost { margin-left:8px; }
   .actions { display:flex; gap:12px; align-items:center; margin-top:14px; flex-wrap:wrap; }
   .msg { font-size:13px; }
   .msg.ok { color:#4ade80; } .msg.err { color:#f87171; }
   table { width:100%; border-collapse:collapse; font-size:13px; }
-  th { text-align:left; color:#8b93a1; font-weight:400; padding:0 12px 8px 0; white-space:nowrap; }
-  td { padding:8px 12px 8px 0; border-top:1px solid #222733; vertical-align:top; overflow-wrap:break-word; }
-  td:nth-child(-n+2), td:nth-child(4), td:nth-child(6), td:nth-child(7), td:last-child { white-space:nowrap; }
-  td:nth-child(3), td:nth-child(5) { min-width:150px; overflow-wrap:anywhere; }
+  th { text-align:left; color:#8b93a1; font-weight:400; padding:0 10px 8px 0; white-space:nowrap; }
+  td { padding:8px 10px 8px 0; border-top:1px solid #222733; vertical-align:top; overflow-wrap:break-word; }
+  td:nth-child(-n+2), td:nth-child(4), td:nth-child(6), td:last-child { white-space:nowrap; }
+  td:nth-child(3), td:nth-child(5) { overflow-wrap:anywhere; }
   td.pw { font-family:Consolas, monospace; user-select:all; }
   .scroll { overflow-x:auto; }
   .st-registered { color:#4ade80; } .st-pending { color:#fbbf24; } .st-failed { color:#f87171; }
-  .reason { color:#f87171; max-width:340px; }
+  .reason { color:#f87171; max-width:240px; }
   .empty { color:#8b93a1; padding:16px 0; }
   .pager { display:flex; gap:12px; align-items:center; justify-content:flex-end; margin-top:14px; color:#8b93a1; }
 </style>
@@ -172,11 +174,32 @@ async function load() {
       b.onclick = async () => { b.disabled = true; try { await api('/api/users/retry', json({ id:u.id })); } catch (e) {} load(); };
       action.append(b);
     }
+    action.append(deleteButton(u));
     return tr;
   }));
   $('page-info').textContent = 'Page ' + d.page + ' sur ' + d.pages;
   $('prev').disabled = d.page <= 1;
   $('next').disabled = d.page >= d.pages;
+}
+
+function deleteButton(u) {
+  const b = document.createElement('button');
+  b.className = 'btn ghost'; b.textContent = 'Supprimer';
+  let timer;
+  const reset = () => { b.textContent = 'Supprimer'; b.classList.remove('danger'); b.dataset.armed = ''; };
+  b.onclick = async () => {
+    if (!b.dataset.armed) {
+      b.dataset.armed = '1'; b.textContent = 'Confirmer'; b.classList.add('danger');
+      timer = setTimeout(reset, 4000);
+      return;
+    }
+    clearTimeout(timer);
+    b.disabled = true;
+    try { await api('/api/users/delete', json({ id:u.id })); }
+    catch (e) { $('list-error').textContent = e.message; $('list-error').hidden = false; b.disabled = false; reset(); return; }
+    load();
+  };
+  return b;
 }
 
 function json(body) {
