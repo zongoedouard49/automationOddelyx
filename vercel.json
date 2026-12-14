@@ -1,5 +1,1 @@
-{
-  "functions": {
-    "lancer.py": { "includeFiles": "{main.py,sinup.py,static/**}" }
-  }
-}
+{}
