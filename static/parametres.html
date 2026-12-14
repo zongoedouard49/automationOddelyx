@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paramètres</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#0f1115; color:#e6e8ec; font-family: Arial, Helvetica, sans-serif; font-size:14px; }
+  header { padding:20px 28px; border-bottom:1px solid #222733; display:flex; align-items:baseline; gap:16px; }
+  h1 { font-size:18px; margin:0; font-weight:700; }
+  a.link { margin-left:auto; color:#e6e8ec; font-size:13px; text-decoration:none;
+           border:1px solid #2b3240; border-radius:8px; padding:7px 14px; }
+  a.link:hover { background:#1c212b; }
+  main { padding:20px 28px 40px; display:grid; gap:16px; grid-template-columns:minmax(0, 1fr); }
+  .card { background:#161a22; border:1px solid #222733; border-radius:12px; padding:18px; }
+  .card h2 { font-size:13px; color:#8b93a1; margin:0 0 14px; text-transform:uppercase; letter-spacing:.04em; }
+  .forms { display:grid; grid-template-columns:2fr 1fr; gap:16px; }
+  @media (max-width:900px){ .forms { grid-template-columns:1fr; } }
+  .toolbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
+  .tab { background:transparent; color:#8b93a1; border:1px solid #2b3240; border-radius:8px;
+         padding:7px 12px; font:inherit; cursor:pointer; }
+  .tab[aria-pressed="true"] { background:#222733; color:#e6e8ec; }
+  .tab:hover { background:#1c212b; }
+  input[type=text], input[type=email], input[type=password], input[type=search] {
+    background:#0f1115; color:#e6e8ec; border:1px solid #2b3240; border-radius:8px;
+    padding:9px 11px; font:inherit; width:100%; }
+  input:focus { outline:none; border-color:#60a5fa; }
+  input[type=search] { max-width:260px; margin-left:auto; }
+  input[type=file] { color:#8b93a1; font:inherit; max-width:100%; }
+  .fields { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  @media (max-width:600px){ .fields { grid-template-columns:1fr; } }
+  label { display:block; font-size:12px; color:#8b93a1; margin-bottom:5px; }
+  .btn { background:#60a5fa; color:#0b0d12; border:0; border-radius:8px; padding:9px 16px;
+         font:inherit; font-weight:700; cursor:pointer; }
+  .btn:hover { background:#7ab4fb; }
+  .btn:disabled { background:#2b3240; color:#6b7380; cursor:default; }
+  .btn.ghost { background:transparent; color:#e6e8ec; border:1px solid #2b3240; font-weight:400; padding:5px 10px; }
+  .btn.ghost:hover { background:#1c212b; }
+  .actions { display:flex; gap:12px; align-items:center; margin-top:14px; flex-wrap:wrap; }
+  .msg { font-size:13px; }
+  .msg.ok { color:#4ade80; } .msg.err { color:#f87171; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th { text-align:left; color:#8b93a1; font-weight:400; padding:0 12px 8px 0; white-space:nowrap; }
+  td { padding:8px 12px 8px 0; border-top:1px solid #222733; vertical-align:top; overflow-wrap:break-word; }
+  td:nth-child(-n+2), td:nth-child(5), td:nth-child(6), td:last-child { white-space:nowrap; }
+  td:nth-child(3), td:nth-child(4) { min-width:150px; overflow-wrap:anywhere; }
+  .scroll { overflow-x:auto; }
+  .st-registered { color:#4ade80; } .st-pending { color:#fbbf24; } .st-failed { color:#f87171; }
+  .reason { color:#f87171; max-width:340px; }
+  .empty { color:#8b93a1; padding:16px 0; }
+  .pager { display:flex; gap:12px; align-items:center; justify-content:flex-end; margin-top:14px; color:#8b93a1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Paramètres</h1>
+  <a href="/" class="link">Tableau de bord</a>
+</header>
+<main>
+  <div class="card">
+    <h2>Utilisateurs</h2>
+    <div class="toolbar">
+      <button class="tab" data-status="all" aria-pressed="true">Tous <b id="n-total">0</b></button>
+      <button class="tab" data-status="registered" aria-pressed="false">Inscrits <b id="n-registered">0</b></button>
+      <button class="tab" data-status="pending" aria-pressed="false">En attente <b id="n-pending">0</b></button>
+      <button class="tab" data-status="failed" aria-pressed="false">Échecs <b id="n-failed">0</b></button>
+      <input type="search" id="q" placeholder="Rechercher" aria-label="Rechercher">
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr>
+          <th>Nom</th><th>Prénom</th><th>Email</th><th>Username</th><th>Code promo</th><th>Statut</th><th>Détail</th><th></th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div id="empty" class="empty" hidden>Aucun utilisateur</div>
+    <div id="list-error" class="msg err" hidden></div>
+    <div class="pager">
+      <button class="btn ghost" id="prev">Précédent</button>
+      <span id="page-info"></span>
+      <button class="btn ghost" id="next">Suivant</button>
+    </div>
+  </div>
+
+  <div class="forms">
+    <div class="card">
+      <h2>Ajouter un utilisateur</h2>
+      <form id="add-form" autocomplete="off">
+        <div class="fields">
+          <div><label for="f-nom">Nom</label><input type="text" id="f-nom" name="nom" required></div>
+          <div><label for="f-prenom">Prénom</label><input type="text" id="f-prenom" name="prenom" required></div>
+          <div><label for="f-email">Email</label><input type="email" id="f-email" name="email" required></div>
+          <div><label for="f-username">Username</label><input type="text" id="f-username" name="username" required></div>
+          <div><label for="f-password">Mot de passe</label><input type="password" id="f-password" name="password" required autocomplete="new-password"></div>
+          <div><label for="f-promo">Code promo</label><input type="text" id="f-promo" name="promo_code"></div>
+        </div>
+        <div class="actions">
+          <button class="btn" type="submit" id="add-btn">Ajouter</button>
+          <span class="msg" id="add-msg" role="status"></span>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Importer un fichier Excel</h2>
+      <input type="file" id="file" accept=".xlsx">
+      <div class="actions">
+        <button class="btn" id="import-btn" disabled>Importer</button>
+        <span class="msg" id="import-msg" role="status"></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="rejected-card" hidden>
+    <h2>Lignes rejetées</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Ligne</th><th>Email</th><th>Raison</th></tr></thead>
+        <tbody id="rejected"></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const state = { status:'all', q:'', page:1, pages:1 };
+const LABEL = { registered:'Inscrit', pending:'En attente', failed:'Échec' };
+
+async function api(path, options = {}) {
+  const res = await fetch(path, { ...options, headers:{ 'X-Requested-With':'fetch', ...(options.headers || {}) } });
+  let data = {};
+  try { data = await res.json(); } catch (e) {}
+  if (!res.ok) throw new Error(data.error || ('Erreur ' + res.status));
+  return data;
+}
+
+function cell(tr, text, cls) {
+  const td = document.createElement('td');
+  td.textContent = text || '';
+  if (cls) td.className = cls;
+  tr.append(td);
+  return td;
+}
+
+async function load() {
+  const params = new URLSearchParams({ status:state.status, q:state.q, page:state.page });
+  $('list-error').hidden = true;
+  let d;
+  try { d = await api('/api/users?' + params); }
+  catch (e) { $('list-error').textContent = e.message; $('list-error').hidden = false; return; }
+
+  state.pages = d.pages;
+  for (const k of ['total', 'registered', 'pending', 'failed']) $('n-' + k).textContent = d.counts[k];
+  $('empty').hidden = d.users.length > 0;
+  $('rows').replaceChildren(...d.users.map(u => {
+    const tr = document.createElement('tr');
+    cell(tr, u.nom); cell(tr, u.prenom); cell(tr, u.email); cell(tr, u.username); cell(tr, u.promo_code);
+    const when = u.state === 'registered' ? ' ' + u.registered_at : '';
+    cell(tr, LABEL[u.state] + when, 'st-' + u.state);
+    let detail = '';
+    if (u.last_error) detail = u.last_error + (u.state === 'pending' ? ' (essai ' + u.attempts + ')' : '');
+    cell(tr, detail, 'reason');
+    const action = cell(tr, '');
+    if (u.state === 'failed') {
+      const b = document.createElement('button');
+      b.className = 'btn ghost'; b.textContent = 'Relancer';
+      b.onclick = async () => { b.disabled = true; try { await api('/api/users/retry', json({ id:u.id })); } catch (e) {} load(); };
+      action.append(b);
+    }
+    return tr;
+  }));
+  $('page-info').textContent = 'Page ' + d.page + ' sur ' + d.pages;
+  $('prev').disabled = d.page <= 1;
+  $('next').disabled = d.page >= d.pages;
+}
+
+function json(body) {
+  return { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body) };
+}
+
+function show(el, text, ok) { el.textContent = text; el.className = 'msg ' + (ok ? 'ok' : 'err'); }
+
+function showRejected(list) {
+  $('rejected-card').hidden = list.length === 0;
+  $('rejected').replaceChildren(...list.map(r => {
+    const tr = document.createElement('tr');
+    cell(tr, r.line); cell(tr, r.email); cell(tr, r.reason, 'reason');
+    return tr;
+  }));
+}
+
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.tab').forEach(o => o.setAttribute('aria-pressed', o === t));
+  state.status = t.dataset.status; state.page = 1; load();
+});
+let timer;
+$('q').oninput = e => { clearTimeout(timer); timer = setTimeout(() => { state.q = e.target.value; state.page = 1; load(); }, 300); };
+$('prev').onclick = () => { if (state.page > 1) { state.page--; load(); } };
+$('next').onclick = () => { if (state.page < state.pages) { state.page++; load(); } };
+
+$('add-form').onsubmit = async e => {
+  e.preventDefault();
+  const btn = $('add-btn'), msg = $('add-msg');
+  btn.disabled = true; show(msg, 'Ajout en cours', true);
+  try {
+    const d = await api('/api/users', json(Object.fromEntries(new FormData(e.target))));
+    if (d.added) { show(msg, 'Utilisateur ajouté', true); e.target.reset(); showRejected([]); load(); }
+    else show(msg, d.rejected.length ? d.rejected[0].reason : 'Utilisateur non ajouté', false);
+  } catch (err) { show(msg, err.message, false); }
+  btn.disabled = false;
+};
+
+$('file').onchange = () => { $('import-btn').disabled = !$('file').files.length; $('import-msg').textContent = ''; };
+$('import-btn').onclick = async () => {
+  const file = $('file').files[0], btn = $('import-btn'), msg = $('import-msg');
+  if (!file) return;
+  btn.disabled = true; show(msg, 'Import en cours', true); showRejected([]);
+  try {
+    const d = await api('/api/users/import', { method:'POST', headers:{ 'Content-Type':'application/octet-stream' }, body:file });
+    const rejected = d.rejected.length;
+    show(msg, d.added + ' ajouté(s), ' + rejected + ' rejeté(s)', rejected === 0);
+    showRejected(d.rejected);
+    $('file').value = '';
+    load();
+  } catch (err) { show(msg, err.message, false); btn.disabled = false; return; }
+  btn.disabled = true;
+};
+
+load();
+</script>
+</body>
+</html>

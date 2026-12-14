@@ -27,39 +27,21 @@ import hmac
 import json
 import os
 import sys
-from pathlib import Path
 from collections import Counter
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from dotenv import load_dotenv
-import requests
-load_dotenv()
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
-ACCOUNT_ID = os.environ.get("CF_ACCOUNT_ID")
-DATABASE_ID = os.environ.get("CF_DATABASE_ID")
-API_TOKEN = os.environ.get("CF_API_TOKEN")
+import users
+from d1 import ACCOUNT_ID, API_TOKEN, DATABASE_ID, d1_query
+
 TABLE = "users"
 ACTIVE_WINDOW_SECONDS = 900
-CHART_JS = Path(__file__).with_name("static") / "chart.umd.min.js"
-
-
-def d1_query(sql, params=None):
-    url = (
-        f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}"
-        f"/d1/database/{DATABASE_ID}/query"
-    )
-    headers = {"Authorization": f"Bearer {API_TOKEN}", "Content-Type": "application/json"}
-    payload = {"sql": sql}
-    if params:
-        payload["params"] = params
-    r = requests.post(url, headers=headers, json=payload, timeout=30)
-    try:
-        data = r.json()
-    except ValueError:
-        raise RuntimeError(f"Réponse D1 invalide ({r.status_code})")
-    if not (r.ok and data.get("success")):
-        raise RuntimeError(f"Erreur D1 ({r.status_code}) : {data.get('errors') or r.text}")
-    return data["result"]
+MAX_BODY_BYTES = 4 * 1024 * 1024
+STATIC = Path(__file__).with_name("static")
+CHART_JS = STATIC / "chart.umd.min.js"
+SETTINGS_HTML = STATIC / "parametres.html"
 
 
 def parse_stamp(value):
@@ -110,10 +92,15 @@ def compute_stats(rows, now=None):
     else:
         state = "idle"
 
+    failed = sum(
+        1 for r in rows
+        if not r.get("registered_at") and (r.get("attempts") or 0) >= users.MAX_ATTEMPTS
+    )
     return {
         "total": total,
         "done": done,
         "pending": total - done,
+        "failed": failed,
         "series": series,
         "by_domain": dict(by_domain),
         "by_promo": dict(by_promo),
@@ -130,8 +117,9 @@ def compute_stats(rows, now=None):
 
 
 def fetch_stats():
+    users.ensure_schema()
     rows = d1_query(
-        f"SELECT email, promo_code, registered_at FROM {TABLE}"
+        f"SELECT email, promo_code, registered_at, attempts FROM {TABLE}"
     )[0]["results"]
     return compute_stats(rows)
 
@@ -158,6 +146,9 @@ HTML = """<!doctype html>
   .kpi .v { font-size:30px; font-weight:700; }
   .kpi .l { color:#8b93a1; font-size:12px; text-transform:uppercase;
             letter-spacing:.04em; margin-top:4px; }
+  .link { margin-left:auto; color:#e6e8ec; font-size:13px; text-decoration:none;
+          border:1px solid #2b3240; border-radius:8px; padding:7px 14px; }
+  .link:hover { background:#1c212b; }
   .v.ok { color:#4ade80; } .v.wait { color:#fbbf24; } .v.off { color:#f87171; }
   .kpi .v.sm { font-size:20px; line-height:36px; }
   table { width:100%; border-collapse:collapse; font-size:13px; }
@@ -178,12 +169,14 @@ HTML = """<!doctype html>
 <header>
   <h1>Inscriptions : évolution</h1>
   <span id="updated"></span>
+  <a href="/parametres" class="link">Paramètres</a>
 </header>
 <div class="kpis">
   <div class="kpi"><div class="v" id="k-total">–</div><div class="l">Total en base</div></div>
   <div class="kpi"><div class="v ok" id="k-done">–</div><div class="l">Inscrits</div></div>
   <div class="kpi"><div class="v wait" id="k-pending">–</div><div class="l">En attente</div></div>
   <div class="kpi"><div class="v" id="k-pct">–</div><div class="l">Progression</div></div>
+  <div class="kpi"><div class="v" id="k-failed">–</div><div class="l">Échecs</div></div>
   <div class="kpi"><div class="v" id="k-state">–</div><div class="l">Inscriptions</div></div>
   <div class="kpi"><div class="v" id="k-last">–</div><div class="l">Dernière inscription</div></div>
   <div class="kpi"><div class="v" id="k-hour">–</div><div class="l">Dernière heure</div></div>
@@ -231,6 +224,8 @@ async function tick(){
   document.getElementById('k-total').textContent = d.total;
   document.getElementById('k-done').textContent = d.done;
   document.getElementById('k-pending').textContent = d.pending;
+  const kf = document.getElementById('k-failed');
+  kf.textContent = d.failed; kf.className = 'v ' + (d.failed ? 'off' : 'ok');
   document.getElementById('k-pct').textContent =
       d.total ? Math.round(100*d.done/d.total) + '%' : '0%';
   const st = { active:['Actives','ok'], idle:["À l'arrêt",'off'],
@@ -319,31 +314,79 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):
-        if self.path.split("?")[0] == "/cron":
-            from lancer import handle_cron
-            handle_cron(self)
-        elif os.environ.get("VERCEL") and not PASSWORD:
+    def _json(self, code, payload):
+        self._send(code, json.dumps(payload).encode(), "application/json; charset=utf-8")
+
+    def _guard(self):
+        """Refuse la requête (et répond) si elle n'est pas autorisée. True si elle peut continuer."""
+        if os.environ.get("VERCEL") and not PASSWORD:
             self._send(503, b"DASHBOARD_PASSWORD manquant", "text/plain")
-        elif self.path == "/health":
-            self._send(200, b"ok", "text/plain")
-        elif not self._authorized():
+            return False
+        if not self._authorized():
             self.send_response(401)
             self.send_header("WWW-Authenticate", 'Basic realm="Tableau de bord"')
             self.send_header("Content-Length", "0")
             self.end_headers()
-        elif self.path.startswith("/data"):
+            return False
+        return True
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        if url.path == "/cron":
+            from lancer import handle_cron
+            return handle_cron(self)
+        if url.path == "/health" and not (os.environ.get("VERCEL") and not PASSWORD):
+            return self._send(200, b"ok", "text/plain")
+        if not self._guard():
+            return
+        if url.path == "/data":
             try:
-                body = json.dumps(fetch_stats()).encode()
+                self._json(200, fetch_stats())
             except Exception as e:
-                body = json.dumps({"error": str(e)}).encode()
-            self._send(200, body, "application/json; charset=utf-8")
-        elif self.path == "/chart.js":
+                self._json(200, {"error": str(e)})
+        elif url.path == "/api/users":
+            args = parse_qs(url.query)
+            try:
+                self._json(200, users.list_users(
+                    args.get("status", ["all"])[0],
+                    args.get("q", [""])[0],
+                    args.get("page", ["1"])[0],
+                ))
+            except Exception as e:
+                self._json(500, {"error": str(e)})
+        elif url.path == "/chart.js":
             self._send(200, CHART_JS.read_bytes(), "application/javascript; charset=utf-8")
-        elif self.path in ("/", "/index.html"):
+        elif url.path in ("/", "/index.html"):
             self._send(200, HTML.encode(), "text/html; charset=utf-8")
+        elif url.path == "/parametres":
+            self._send(200, SETTINGS_HTML.read_bytes(), "text/html; charset=utf-8")
         else:
             self._send(404, b"not found", "text/plain")
+
+    def do_POST(self):
+        path = urlsplit(self.path).path
+        if not self._guard():
+            return
+        if self.headers.get("X-Requested-With") != "fetch":
+            return self._json(403, {"error": "En-tête X-Requested-With manquant"})
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_BODY_BYTES:
+            return self._json(413, {"error": "Fichier trop volumineux (4 Mo maximum)"})
+        body = self.rfile.read(length)
+        try:
+            if path == "/api/users":
+                payload = users.add_users([(1, users.record_from_json(json.loads(body)))])
+            elif path == "/api/users/import":
+                payload = users.add_users(users.parse_excel(body))
+            elif path == "/api/users/retry":
+                payload = users.retry_user(json.loads(body)["id"])
+            else:
+                return self._json(404, {"error": "introuvable"})
+        except (ValueError, KeyError, TypeError) as e:
+            return self._json(400, {"error": str(e) or "Requête invalide"})
+        except Exception as e:
+            return self._json(500, {"error": str(e)})
+        self._json(200, payload)
 
     def log_message(self, *a):
         pass  # silence les logs par requête

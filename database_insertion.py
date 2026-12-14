@@ -22,6 +22,8 @@ import requests
 from dotenv import load_dotenv
 from openpyxl import load_workbook
 
+from users import ensure_schema
+
 # --- Configuration -----------------------------------------------------------
 load_dotenv()
 ACCOUNT_ID = os.environ.get("CF_ACCOUNT_ID")
@@ -42,19 +44,6 @@ COLUMNS = {
 # 6 colonnes x 16 lignes = 96 paramètres.
 ROWS_PER_QUERY = 100 // len(COLUMNS)
 
-CREATE_TABLE_SQL = f"""
-CREATE TABLE IF NOT EXISTS {TABLE} (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    nom         TEXT NOT NULL,
-    prenom      TEXT NOT NULL,
-    password    TEXT NOT NULL,
-    email       TEXT NOT NULL UNIQUE,
-    promo_code  TEXT,
-    username    TEXT NOT NULL UNIQUE,
-    created_at  TEXT DEFAULT (datetime('now')),
-    registered_at TEXT
-);
-"""
 
 
 # --- API D1 ------------------------------------------------------------------
@@ -123,7 +112,7 @@ def main():
     users = read_excel(path)
     print(f"{len(users)} utilisateurs lus depuis {path}")
 
-    d1_query(CREATE_TABLE_SQL)
+    ensure_schema()
     existing = [c["name"] for c in d1_query(f"PRAGMA table_info({TABLE})")[0]["results"]]
     if "registered_at" not in existing:
         d1_query(f"ALTER TABLE {TABLE} ADD COLUMN registered_at TEXT")

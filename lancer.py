@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 import main
 import sinup
+import users
 
 PRODUCTION_HOSTS = {"oddelyx.com1", "www.oddelyx.com1"}
 
@@ -24,17 +25,17 @@ def signup_blocked_reason():
 
 def handle_cron(h):
     """Route /cron : une inscription par appel (Vercel Cron ou planificateur externe)."""
-    secret = os.environ.get("CRON_SECRET")
+    secret = (os.environ.get("CRON_SECRET") or "").strip()
     if not secret:
         return h._send(503, b"CRON_SECRET manquant", "text/plain")
-    given = h.headers.get("Authorization", "").removeprefix("Bearer ")
+    given = h.headers.get("Authorization", "").strip().removeprefix("Bearer").strip()
     if not hmac.compare_digest(given.encode(), secret.encode()):
         return h._send(401, b"unauthorized", "text/plain")
     reason = signup_blocked_reason()
     if reason:
         return h._send(409, reason.encode(), "text/plain; charset=utf-8")
     try:
-        sinup.ensure_tracking_column()
+        users.ensure_schema()
         more = sinup.register_next()
     except Exception as e:
         return h._send(500, str(e).encode(), "text/plain; charset=utf-8")

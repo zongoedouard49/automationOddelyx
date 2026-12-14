@@ -7,11 +7,11 @@ import json
 import requests
 from dotenv import load_dotenv
 
+import users
+from d1 import ACCOUNT_ID, API_TOKEN, DATABASE_ID, d1_query
+
 load_dotenv()
 
-ACCOUNT_ID = os.environ.get("CF_ACCOUNT_ID")
-DATABASE_ID = os.environ.get("CF_DATABASE_ID")
-API_TOKEN = os.environ.get("CF_API_TOKEN")
 SIGNUP_URL = os.environ.get("SIGNUP_URL")
 TURNSTILE_TOKEN = os.environ.get("TURNSTILE_TOKEN", "")
 SIGNUP_COOKIE = os.environ.get("SIGNUP_COOKIE", "")
@@ -23,47 +23,46 @@ TABLE = "users"
 
 
 # --- Accès D1 ----------------------------------------------------------------
-def d1_query(sql, params=None):
-    url = (
-        f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}"
-        f"/d1/database/{DATABASE_ID}/query"
-    )
-    headers = {
-        "Authorization": f"Bearer {API_TOKEN}",
-        "Content-Type": "application/json",
-    }
-    payload = {"sql": sql}
-    if params:
-        payload["params"] = params
-    r = requests.post(url, headers=headers, json=payload, timeout=30)
-    data = r.json()
-    if not (r.ok and data.get("success")):
-        raise RuntimeError(f"Erreur D1 ({r.status_code}) : {data.get('errors') or r.text}")
-    return data["result"]
-
-
 def ensure_tracking_column():
-    """Ajoute une colonne registered_at si elle n'existe pas déjà."""
-    cols = d1_query(f"PRAGMA table_info({TABLE})")[0]["results"]
-    names = [c["name"] for c in cols]
-    if "registered_at" not in names:
-        d1_query(f"ALTER TABLE {TABLE} ADD COLUMN registered_at TEXT")
-        print("Colonne 'registered_at' ajoutée.")
+    users.ensure_schema()
 
 
 def next_pending_user():
+    """Prochain utilisateur à inscrire : les moins essayés d'abord, hors échecs définitifs."""
     rows = d1_query(
         f"SELECT id, nom, prenom, password, email, promo_code, username "
-        f"FROM {TABLE} WHERE registered_at IS NULL ORDER BY id LIMIT 1"
+        f"FROM {TABLE} WHERE registered_at IS NULL AND attempts < ? "
+        f"ORDER BY attempts, id LIMIT 1",
+        [users.MAX_ATTEMPTS],
     )[0]["results"]
     return rows[0] if rows else None
 
 
 def mark_registered(user_id):
     d1_query(
-        f"UPDATE {TABLE} SET registered_at = datetime('now') WHERE id = ?",
+        f"UPDATE {TABLE} SET registered_at = datetime('now'), last_error = NULL, "
+        f"last_attempt_at = datetime('now') WHERE id = ?",
         [user_id],
     )
+
+
+def mark_failed(user_id, reason):
+    d1_query(
+        f"UPDATE {TABLE} SET attempts = attempts + 1, last_error = ?, "
+        f"last_attempt_at = datetime('now') WHERE id = ?",
+        [reason[:300], user_id],
+    )
+
+
+def failure_reason(response):
+    """Raison lisible d'un refus du serveur d'inscription."""
+    detail = ""
+    try:
+        body = response.json()
+        detail = " : ".join(str(body[k]) for k in ("error", "message") if body.get(k))
+    except ValueError:
+        detail = response.text[:200].replace("\n", " ").strip()
+    return f"HTTP {response.status_code}" + (f" {detail}" if detail else "")
 
 
 # --- Appel du endpoint -------------------------------------------------------
@@ -108,16 +107,17 @@ def register_next():
     try:
         r = signup(user)
     except requests.RequestException as e:
+        mark_failed(user["id"], f"Erreur réseau : {type(e).__name__}")
         print(f"[{user['email']}] erreur réseau : {e}")
-        return True  # on réessaiera au prochain tour, l'utilisateur reste "pending"
+        return True
 
     if r.ok:
         mark_registered(user["id"])
         print(f"[OK {r.status_code}] {user['email']} inscrit.")
     else:
-        # On ne marque pas : l'utilisateur sera retenté au prochain intervalle.
-        snippet = r.text[:300].replace("\n", " ")
-        print(f"[ECHEC {r.status_code}] {user['email']} -> {snippet}")
+        reason = failure_reason(r)
+        mark_failed(user["id"], reason)
+        print(f"[ECHEC] {user['email']} -> {reason}")
     return True
 
 

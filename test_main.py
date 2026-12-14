@@ -10,7 +10,9 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def no_password():
-    with mock.patch.object(main, "PASSWORD", None), mock.patch.dict("os.environ", {"VERCEL": ""}):
+    with mock.patch.object(main, "PASSWORD", None), \
+         mock.patch.dict("os.environ", {"VERCEL": ""}), \
+         mock.patch.object(main.users, "ensure_schema"):
         yield
 
 
@@ -89,6 +91,8 @@ def test_cron_route():
         assert call({"Authorization": "Bearer bad"}) == 401
         with mock.patch.object(lancer, "signup_blocked_reason", return_value="x"):
             assert call({"Authorization": "Bearer s"}) == 409
+            assert call({"Authorization": "s"}) == 409
+            assert call({"Authorization": "Bearer  s  "}) == 409
         with mock.patch.object(lancer, "signup_blocked_reason", return_value=None), \
              mock.patch.object(lancer.sinup, "ensure_tracking_column"), \
              mock.patch.object(lancer.sinup, "register_next", return_value=True):
