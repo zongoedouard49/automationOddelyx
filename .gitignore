@@ -5,3 +5,6 @@ __pycache__
 *.out
 
 .env*
+
+.idea/
+utilisateurs_test.xlsx
