@@ -1,1 +1,1 @@
-{ "functions": { "main.py": { "includeFiles": "static/**" } } }
+{ "functions": { "lancer.py": { "includeFiles": "static/**" } } }
